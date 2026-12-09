@@ -11,7 +11,7 @@ jobs:
 
     steps:
       - name: Check runner machine
-        shell: pwsh
+        shell: powershell
         run: |
           Write-Host "Runner hostname:"
           hostname
@@ -21,17 +21,17 @@ jobs:
             Select-Object Caption, Version
 
       - name: Check Python
-        shell: pwsh
+        shell: powershell
         run: |
           python --version
 
       - name: Check Docker
-        shell: pwsh
+        shell: powershell
         run: |
           docker --version
           docker info
 
       - name: Check Buildx
-        shell: pwsh
+        shell: powershell
         run: |
           docker buildx version
