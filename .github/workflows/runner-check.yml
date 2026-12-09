@@ -1,0 +1,37 @@
+
+name: Self-hosted Runner Verification
+
+on:
+  workflow_dispatch:
+
+jobs:
+  verify-runner:
+    name: Verify Windows Runner
+    runs-on: [self-hosted, Windows, X64]
+
+    steps:
+      - name: Check runner machine
+        shell: pwsh
+        run: |
+          Write-Host "Runner hostname:"
+          hostname
+
+          Write-Host "Operating system:"
+          Get-CimInstance Win32_OperatingSystem |
+            Select-Object Caption, Version
+
+      - name: Check Python
+        shell: pwsh
+        run: |
+          python --version
+
+      - name: Check Docker
+        shell: pwsh
+        run: |
+          docker --version
+          docker info
+
+      - name: Check Buildx
+        shell: pwsh
+        run: |
+          docker buildx version
