@@ -1,3 +1,4 @@
+
 import json
 from pathlib import Path
 
@@ -39,26 +40,41 @@ def run_profile(
         "energy_calculation_error": None
     }
 
-    # 4. Calculate energy only if validation succeeds.
-    if validation["valid"]:
+    # 4. Check whether the workload executed successfully.
+    if execution["return_code"] != 0:
+        result["energy_calculation_error"] = (
+            "Energy calculation skipped because "
+            "the workload execution failed."
+        )
+
+    # 5. Check whether a post-workload sample was captured.
+    elif not execution["post_workload_sample_captured"]:
+        result["energy_calculation_error"] = (
+            "Energy calculation skipped because "
+            "the post-workload sample was not captured."
+        )
+
+    # 6. Check measurement validity.
+    elif not validation["valid"]:
+        result["energy_calculation_error"] = (
+            "Energy calculation skipped because "
+            "measurement validation failed."
+        )
+
+    # 7. Calculate energy only when all checks pass.
+    else:
         try:
             result["energy"] = calculate_energy(measurements)
 
         except ValueError as error:
             result["energy_calculation_error"] = str(error)
 
-    else:
-        result["energy_calculation_error"] = (
-            "Energy calculation skipped because "
-            "measurement validation failed."
-        )
-
-    # 5. Save the combined profiling results.
+    # 8. Save the combined profiling results.
     profile_path = csv_path.parent / "profile.json"
+
+    result["profile_file"] = str(profile_path)
 
     with profile_path.open("w", encoding="utf-8") as file:
         json.dump(result, file, indent=4)
-
-    result["profile_file"] = str(profile_path)
 
     return result
