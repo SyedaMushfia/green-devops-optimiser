@@ -1,0 +1,20 @@
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "greendevops"
+version = "0.1.0"
+description = "A Green DevOps optimisation and measurement tool"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas>=2.0"
+]
+
+[project.scripts]
+greendevops = "greendevops.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
