@@ -1,16 +1,19 @@
+
 import numpy as np
 import pandas as pd
 
 
-def calculate_energy(data: pd.DataFrame) -> dict:
+def calculate_energy(
+    data: pd.DataFrame,
+    workload_started_at: float,
+    workload_finished_at: float
+) -> dict:
     """
-    Estimate CPU package energy from PowerJoular measurements.
+    Estimate CPU package energy using complete measurement
+    intervals contained within the workload execution window.
 
-    Each CPU Power value is treated as the average power for the
-    interval ending at its associated timestamp.
-
-    The first reading is excluded because no preceding timestamp
-    is available to establish its measurement interval.
+    Each CPU Power value is treated as the average power
+    for the interval ending at its associated timestamp.
     """
 
     required_columns = ["Timestamp", "CPU Power"]
@@ -28,9 +31,18 @@ def calculate_energy(data: pd.DataFrame) -> dict:
     if data.empty:
         raise ValueError("No measurement records available.")
 
+    if not np.isfinite(workload_started_at) or not np.isfinite(
+        workload_finished_at
+    ):
+        raise ValueError("Workload timestamps must be finite.")
+
+    if workload_finished_at <= workload_started_at:
+        raise ValueError(
+            "Workload finish time must be later than start time."
+        )
+
     measurements = data[required_columns].copy()
 
-    # Convert values to numeric.
     for column in required_columns:
         measurements[column] = pd.to_numeric(
             measurements[column],
@@ -39,13 +51,11 @@ def calculate_energy(data: pd.DataFrame) -> dict:
 
     values = measurements.to_numpy(dtype=float)
 
-    # Reject missing, infinite or non-numeric values.
     if not np.isfinite(values).all():
         raise ValueError(
             "Measurements contain missing or invalid numeric values."
         )
 
-    # Power and timestamps must be non-negative.
     if (
         (measurements["Timestamp"] < 0).any()
         or (measurements["CPU Power"] < 0).any()
@@ -57,7 +67,6 @@ def calculate_energy(data: pd.DataFrame) -> dict:
     timestamps = measurements["Timestamp"].to_numpy(dtype=float)
     cpu_power = measurements["CPU Power"].to_numpy(dtype=float)
 
-    # Ensure timestamps are strictly increasing.
     time_differences = np.diff(timestamps)
 
     if (time_differences <= 0).any():
@@ -65,30 +74,42 @@ def calculate_energy(data: pd.DataFrame) -> dict:
             "Timestamps must be unique and strictly increasing."
         )
 
-    # Do not silently estimate energy across missing intervals.
-    if (time_differences > 1).any():
+    # Construct the measurement intervals.
+    interval_starts = timestamps[:-1]
+    interval_ends = timestamps[1:]
+
+    # Each power reading represents the interval ending
+    # at its associated timestamp.
+    interval_power = cpu_power[1:]
+
+    # Select only complete intervals within the workload window.
+    selected_intervals = (
+        (interval_starts >= workload_started_at)
+        & (interval_ends <= workload_finished_at)
+    )
+
+    selected_durations = time_differences[selected_intervals]
+    selected_power = interval_power[selected_intervals]
+
+    if len(selected_durations) == 0:
         raise ValueError(
-            "Timestamp gaps detected. Energy calculation requires "
-            "a continuous sequence of one-second measurements."
+            "No complete measurement intervals fall within "
+            "the workload execution window."
         )
 
-    # The first reading has no preceding interval.
-    # Each subsequent reading represents the interval ending
-    # at its associated timestamp.
-    interval_energy = cpu_power[1:] * time_differences
+    interval_energy = selected_power * selected_durations
 
     estimated_energy_joules = float(
         np.sum(interval_energy)
     )
 
     measurement_duration = float(
-        timestamps[-1] - timestamps[0]
+        np.sum(selected_durations)
     )
 
-    if measurement_duration <= 0:
-        raise ValueError(
-            "Measurement duration must be greater than zero."
-        )
+    workload_duration = float(
+        workload_finished_at - workload_started_at
+    )
 
     average_cpu_power = (
         estimated_energy_joules / measurement_duration
@@ -102,14 +123,24 @@ def calculate_energy(data: pd.DataFrame) -> dict:
         "estimated_energy_joules": estimated_energy_joules,
         "estimated_energy_kwh": estimated_energy_kwh,
         "measurement_duration_seconds": measurement_duration,
+        "workload_duration_seconds": workload_duration,
+        "measurement_coverage_ratio": (
+            measurement_duration / workload_duration
+        ),
         "average_cpu_package_power_watts": float(
             average_cpu_power
         ),
-        "measurement_intervals": len(interval_energy),
-        "first_timestamp": float(timestamps[0]),
-        "last_timestamp": float(timestamps[-1]),
+        "measurement_intervals": len(selected_durations),
+        "first_timestamp": float(
+            interval_ends[selected_intervals][0]
+        ),
+        "last_timestamp": float(
+            interval_ends[selected_intervals][-1]
+        ),
         "calculation_method": (
             "Sum of interval-average CPU Power multiplied "
-            "by elapsed time. First reading excluded."
+            "by actual elapsed interval duration. Only complete "
+            "measurement intervals within the workload window "
+            "are included."
         )
     }

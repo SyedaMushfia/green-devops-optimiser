@@ -15,18 +15,28 @@ NUMERIC_COLUMNS = [
 def validate_measurements(data: pd.DataFrame) -> dict:
     """Validate PowerJoular readings and report data quality."""
 
-    issues = []
-
     if data.empty:
         return {
             "valid": False,
             "issues": ["No measurement records found."],
+            "warnings": [],
             "total_records": 0,
             "valid_records": 0,
             "invalid_records": 0,
             "duplicate_timestamps": 0,
+            "out_of_order_timestamps": 0,
             "timestamp_gaps": []
         }
+
+    missing_columns = [
+        column for column in NUMERIC_COLUMNS
+        if column not in data.columns
+    ]
+
+    if missing_columns:
+        raise ValueError(
+            f"Missing required columns: {missing_columns}"
+        )
 
     data = data.copy()
 
@@ -36,11 +46,13 @@ def validate_measurements(data: pd.DataFrame) -> dict:
             errors="coerce"
         )
 
-    # Check timestamp duplicates before removing invalid rows.
-    timestamps = data["Timestamp"].to_numpy(dtype=float)
+    issues = []
+    warnings = []
 
+    timestamps = data["Timestamp"].to_numpy(dtype=float)
     finite_timestamps = timestamps[np.isfinite(timestamps)]
 
+    # Check duplicate timestamps.
     duplicate_count = int(
         pd.Series(finite_timestamps).duplicated().sum()
     )
@@ -50,7 +62,20 @@ def validate_measurements(data: pd.DataFrame) -> dict:
             f"{duplicate_count} duplicate timestamps found."
         )
 
-    # Identify records containing invalid numeric values.
+    # Check whether timestamps are out of chronological order.
+    timestamp_differences = np.diff(finite_timestamps)
+
+    out_of_order_count = int(
+        (timestamp_differences < 0).sum()
+    )
+
+    if out_of_order_count:
+        issues.append(
+            f"{out_of_order_count} out-of-order timestamp "
+            "transitions found."
+        )
+
+    # Identify invalid numeric values and negative power.
     numeric_values = data[NUMERIC_COLUMNS].to_numpy(dtype=float)
 
     finite_rows = np.isfinite(numeric_values).all(axis=1)
@@ -73,15 +98,12 @@ def validate_measurements(data: pd.DataFrame) -> dict:
 
     valid_data = data.loc[valid_rows].copy()
 
-    # Check gaps using valid, unique timestamps.
-    valid_timestamps = (
-        valid_data["Timestamp"]
-        .drop_duplicates()
-        .sort_values()
-    )
+    # Preserve the original chronological sequence.
+    valid_timestamps = valid_data["Timestamp"].to_numpy(dtype=float)
 
-    differences = valid_timestamps.diff().dropna()
+    differences = np.diff(valid_timestamps)
 
+    # Record longer measurement intervals as warnings.
     timestamp_gaps = [
         float(difference)
         for difference in differences
@@ -89,13 +111,15 @@ def validate_measurements(data: pd.DataFrame) -> dict:
     ]
 
     if timestamp_gaps:
-        issues.append(
-            f"{len(timestamp_gaps)} timestamp gaps detected."
+        warnings.append(
+            f"{len(timestamp_gaps)} measurement intervals "
+            "exceed one second. Actual elapsed intervals "
+            "will be considered during energy calculation."
         )
 
     if not valid_data.empty:
         if (valid_data["CPU Power"] == 0).any():
-            issues.append(
+            warnings.append(
                 "Zero CPU Power readings detected; "
                 "these require investigation."
             )
@@ -104,20 +128,22 @@ def validate_measurements(data: pd.DataFrame) -> dict:
         "valid": (
             invalid_records == 0
             and duplicate_count == 0
-            and not timestamp_gaps
+            and out_of_order_count == 0
         ),
         "issues": issues,
+        "warnings": warnings,
         "total_records": len(data),
         "valid_records": len(valid_data),
         "invalid_records": invalid_records,
         "duplicate_timestamps": duplicate_count,
+        "out_of_order_timestamps": out_of_order_count,
         "timestamp_gaps": timestamp_gaps,
         "first_timestamp": (
-            float(valid_timestamps.iloc[0])
-            if not valid_timestamps.empty else None
+            float(valid_timestamps[0])
+            if len(valid_timestamps) else None
         ),
         "last_timestamp": (
-            float(valid_timestamps.iloc[-1])
-            if not valid_timestamps.empty else None
+            float(valid_timestamps[-1])
+            if len(valid_timestamps) else None
         )
     }

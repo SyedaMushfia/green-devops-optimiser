@@ -64,7 +64,11 @@ def run_profile(
     # 7. Calculate energy only when all checks pass.
     else:
         try:
-            result["energy"] = calculate_energy(measurements)
+            result["energy"] = calculate_energy(
+                measurements,
+                workload_started_at=execution["workload_started_at"],
+                workload_finished_at=execution["workload_finished_at"]
+            )
 
         except ValueError as error:
             result["energy_calculation_error"] = str(error)
